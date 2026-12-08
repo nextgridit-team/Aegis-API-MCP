@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!go.mod
+!go.sum
+!main.go
+!internal/
+!internal/**
+!configs/
+!configs/.gitkeep
+!configs/*.sample.jsonc
