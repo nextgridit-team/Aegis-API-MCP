@@ -9,6 +9,8 @@ A thin MCP-native HTTP API bridge for AI agents.
 
 Aegis lets you expose a tightly scoped set of upstream API endpoints as MCP tools without giving an agent a full arbitrary HTTP client.
 
+Product page: https://www.nextgridit.com/products/aegis-api-mcp/
+
 Part of the [NextGridIT Aegis line](https://www.nextgridit.com/products/) — the tools share a design stance, not a control plane: each runs on its own and keeps its own log.
 
 One JSON config file equals one MCP prefix. Each config gets its own SSE endpoint:
