@@ -3,11 +3,13 @@
 ![Go 1.23](https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go)
 ![MCP compatible](https://img.shields.io/badge/MCP-Compatible-blue?style=flat-square)
 ![Docker supported](https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker)
-![MIT license](https://img.shields.io/github/license/sparksbenjamin/Aegis-API-MCP?style=flat-square)
+![MIT license](https://img.shields.io/github/license/nextgridit-team/Aegis-API-MCP?style=flat-square)
 
 A thin MCP-native HTTP API bridge for AI agents.
 
 Aegis lets you expose a tightly scoped set of upstream API endpoints as MCP tools without giving an agent a full arbitrary HTTP client.
+
+Part of the [NextGridIT Aegis line](https://www.nextgridit.com/products/) — the tools share a design stance, not a control plane: each runs on its own and keeps its own log.
 
 One JSON config file equals one MCP prefix. Each config gets its own SSE endpoint:
 
@@ -72,10 +74,11 @@ The checked-in [docker-compose.yml](docker-compose.yml) is the recommended deplo
 3. Start the service:
 
 ```bash
-docker compose pull
-docker compose up -d
+docker compose up -d --build
 docker compose logs -f aegis-api-mcp
 ```
+
+The compose file builds the image from the Dockerfile in this repository, so no registry pull is needed. To run a published tag instead, set `AEGIS_IMAGE` (for example `AEGIS_IMAGE=ghcr.io/<owner>/aegis-api-mcp:<tag>`).
 
 4. Connect your MCP client to:
 
@@ -90,7 +93,7 @@ If you want HTTPS, uncomment the TLS lines in [docker-compose.yml](docker-compos
 <summary>Build from source</summary>
 
 ```bash
-git clone https://github.com/sparksbenjamin/Aegis-API-MCP.git
+git clone https://github.com/nextgridit-team/Aegis-API-MCP.git
 cd Aegis-API-MCP
 go build -o aegis-api-mcp .
 ```
@@ -224,6 +227,10 @@ curl -i -N \
 
 - Full config guide: [docs/config.md](docs/config.md)
 
+## Support
+
+Open an issue at [nextgridit-team/Aegis-API-MCP/issues](https://github.com/nextgridit-team/Aegis-API-MCP/issues) for bugs, setup questions or operational feedback. Include your image tag, the config file you used with every secret removed, and the upstream status code you saw.
+
 ## License
 
-MIT License
+MIT License. Free and open source with no paid tier.

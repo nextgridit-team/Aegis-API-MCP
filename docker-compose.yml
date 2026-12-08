@@ -1,8 +1,8 @@
 ---
 services:
   aegis-api-mcp:
-    image: ghcr.io/sparksbenjamin/aegis-api-mcp:${AEGIS_IMAGE_TAG:-latest}
-    pull_policy: always
+    image: ${AEGIS_IMAGE:-aegis-api-mcp:local}
+    build: .
     container_name: aegis-api-mcp
 
     environment:
