@@ -59,6 +59,29 @@ func TestWorkflowPublishesWithTheCommitVersion(t *testing.T) {
 	}
 }
 
+// A tag push must serve the bytes that were tested. Rebuilding on a tag replaces
+// sha-<commit> with a different digest, because the container build is not
+// reproducible, which silently swaps the tested image for an untested one and
+// invalidates the digest a release record names.
+func TestWorkflowPromotesTheTestedImageOnATag(t *testing.T) {
+	t.Parallel()
+
+	workflow := readRepoFile(t, ".github/workflows/docker-publish.yml")
+
+	if !strings.Contains(workflow, "docker buildx imagetools create --tag") {
+		t.Fatal("the tag path does not promote the published commit image; a rebuild would replace sha-<commit> with an untested digest")
+	}
+	if !strings.Contains(workflow, "if: github.ref_type == 'tag'") {
+		t.Fatal("no step is gated to tag pushes; the promotion cannot run on a release")
+	}
+	if strings.Count(workflow, "if: github.ref_type != 'tag'") < 2 {
+		t.Fatal("the build-and-push steps are not skipped on a tag push; the tag would rebuild the commit image")
+	}
+	if !strings.Contains(workflow, `test "$after" = "$before"`) {
+		t.Fatal("the promotion does not assert that sha-<commit> kept its digest")
+	}
+}
+
 func TestReleaseRecordsAreComplete(t *testing.T) {
 	t.Parallel()
 
