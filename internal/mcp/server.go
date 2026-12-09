@@ -170,14 +170,14 @@ func (a *AegisServer) syncConfigs() error {
 	for _, rej := range rejected {
 		previous, ok := a.lastGood[rej.File]
 		if !ok {
-			a.logger.System("config_rejected", "ERROR", audit.ReasonConfigRejected)
+			a.logger.System("config_rejected", audit.DecisionFailed, audit.ReasonConfigRejected)
 			continue
 		}
 		if err := add(rej.File, previous); err != nil {
 			return err
 		}
 		lastGood[rej.File] = previous
-		a.logger.System("config_rejected", "ERROR", audit.ReasonConfigRejected)
+		a.logger.System("config_rejected", audit.DecisionFailed, audit.ReasonConfigRejected)
 	}
 
 	apiKeyPrefixes, pathAliases, toolPrefixes, err := buildAccessState(cfgs)
@@ -311,14 +311,20 @@ func (a *AegisServer) makeToolHandler(prefix, toolName string) mcpserver.ToolHan
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		start := time.Now()
 
+		access, _ := accessFromContext(ctx)
+		baseEntry := audit.Entry{
+			CorrelationID: correlationIDFromContext(ctx),
+			Principal:     audit.PrincipalFingerprint(access.Token),
+			MCPPrefix:     prefix,
+			ToolName:      toolName,
+		}
+
 		if !prefixAllowedForContext(ctx, prefix) {
-			a.logger.Log(audit.Entry{
-				MCPPrefix:  prefix,
-				ToolName:   toolName,
-				Result:     "FAIL",
-				Reason:     "bearer token is not authorized for this API prefix",
-				DurationMs: time.Since(start).Milliseconds(),
-			})
+			entry := baseEntry
+			entry.Decision = audit.DecisionDenied
+			entry.Reason = audit.ReasonTokenNotAuthorized
+			entry.DurationMs = time.Since(start).Milliseconds()
+			a.logger.Log(entry)
 			return mcp.NewToolResultError(
 				fmt.Sprintf("AEGIS BLOCKED - bearer token is not authorized for API prefix %q", prefix),
 			), nil
@@ -328,6 +334,11 @@ func (a *AegisServer) makeToolHandler(prefix, toolName string) mcpserver.ToolHan
 		cfg, exists := a.configs[prefix]
 		a.mu.RUnlock()
 		if !exists {
+			entry := baseEntry
+			entry.Decision = audit.DecisionFailed
+			entry.Reason = audit.ReasonPrefixRemoved
+			entry.DurationMs = time.Since(start).Milliseconds()
+			a.logger.Log(entry)
 			return mcp.NewToolResultError(
 				fmt.Sprintf("API prefix %q has been removed from the Aegis registry", prefix),
 			), nil
@@ -335,10 +346,19 @@ func (a *AegisServer) makeToolHandler(prefix, toolName string) mcpserver.ToolHan
 
 		endpoint := endpointByToolName(cfg, toolName)
 		if endpoint == nil {
+			entry := baseEntry
+			entry.Decision = audit.DecisionFailed
+			entry.Reason = audit.ReasonToolRemoved
+			entry.DurationMs = time.Since(start).Milliseconds()
+			a.logger.Log(entry)
 			return mcp.NewToolResultError(
 				fmt.Sprintf("tool %q is no longer exposed for API prefix %q", toolName, prefix),
 			), nil
 		}
+
+		// The configured route template is safe to audit. The resolved URL is
+		// not: path values and query parameters are caller data.
+		baseEntry.Route = endpoint.Method + " " + endpoint.Path
 
 		result, err := api.Execute(ctx, api.Request{
 			Config:    cfg,
@@ -346,36 +366,27 @@ func (a *AegisServer) makeToolHandler(prefix, toolName string) mcpserver.ToolHan
 			Arguments: req.Params.Arguments,
 		})
 		if err != nil {
-			a.logger.Log(audit.Entry{
-				MCPPrefix:  prefix,
-				ToolName:   toolName,
-				Method:     endpoint.Method,
-				Result:     "FAIL",
-				Reason:     err.Error(),
-				DurationMs: time.Since(start).Milliseconds(),
-			})
+			entry := baseEntry
+			entry.Decision = audit.DecisionFailed
+			entry.Reason = string(api.ClassifyError(err))
+			entry.DurationMs = time.Since(start).Milliseconds()
+			a.logger.Log(entry)
 			return mcp.NewToolResultError("API request error: " + err.Error()), nil
 		}
 
 		formatted := formatResponse(result)
-		entry := audit.Entry{
-			MCPPrefix:       prefix,
-			ToolName:        toolName,
-			Method:          endpoint.Method,
-			TargetURL:       result.URL,
-			StatusCode:      result.StatusCode,
-			DurationMs:      time.Since(start).Milliseconds(),
-			ResponsePreview: preview(formatted, 200),
-		}
+		entry := baseEntry
+		entry.StatusCode = result.StatusCode
+		entry.DurationMs = time.Since(start).Milliseconds()
 
 		if result.StatusCode >= 400 {
-			entry.Result = "UPSTREAM_ERROR"
-			entry.Reason = result.Status
+			entry.Decision = audit.DecisionUpstreamError
+			entry.Reason = audit.ReasonUpstreamStatus
 			a.logger.Log(entry)
 			return mcp.NewToolResultError(formatted), nil
 		}
 
-		entry.Result = "PASS"
+		entry.Decision = audit.DecisionAllowed
 		a.logger.Log(entry)
 		return mcp.NewToolResultText(formatted), nil
 	}
@@ -405,15 +416,14 @@ func formatResponse(result *api.Response) string {
 		body = string(result.Body)
 	}
 
-	return fmt.Sprintf("HTTP %s\nURL: %s\n\n%s", result.Status, result.URL, body)
-}
-
-func preview(value string, max int) string {
-	value = strings.TrimSpace(value)
-	if len(value) <= max {
-		return value
+	out := fmt.Sprintf("HTTP %s\nURL: %s\n\n%s", result.Status, result.URL, body)
+	if result.Truncated {
+		out += fmt.Sprintf(
+			"\n\n[Aegis] response truncated at the configured max_response_bytes limit (%d bytes)",
+			len(result.Body),
+		)
 	}
-	return value[:max] + " ...[truncated]"
+	return out
 }
 
 func cloneStringMap(source map[string]string) map[string]string {
@@ -442,11 +452,11 @@ func (a *AegisServer) runWatcher() {
 				return
 			}
 			a.handleFSEvent(event)
-		case err, ok := <-a.watcher.Errors:
+		case _, ok := <-a.watcher.Errors:
 			if !ok {
 				return
 			}
-			a.logger.System("fsnotify", "ERROR", err.Error())
+			a.logger.System("fsnotify", audit.DecisionFailed, audit.ReasonConfigSync)
 		}
 	}
 }
@@ -465,7 +475,7 @@ func (a *AegisServer) handleFSEvent(event fsnotify.Event) {
 	}
 
 	if err := a.syncConfigs(); err != nil {
-		a.logger.System("sync_configs", "ERROR", err.Error())
+		a.logger.System("sync_configs", audit.DecisionFailed, audit.ReasonConfigSync)
 	}
 }
 

@@ -114,12 +114,3 @@ func TestExecuteRejectsAbsoluteURLInPathParameter(t *testing.T) {
 		t.Fatalf("path parameter escaped the configured upstream (%d foreign hits)", hits)
 	}
 }
-
-func syntheticEndpoint() *config.EndpointConfig {
-	return &config.EndpointConfig{
-		Path:        "/items/{item}",
-		Method:      http.MethodGet,
-		MCPToolName: "synthetic_read_item",
-		PathParams:  []string{"item"},
-	}
-}

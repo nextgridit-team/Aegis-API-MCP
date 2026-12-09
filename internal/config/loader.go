@@ -25,12 +25,22 @@ const (
 	AuthTypeQuery  AuthType = "Query"
 )
 
+// Response size limits. A tool call returns at most MaxResponseBytes of upstream
+// body; anything beyond it is cut and the result says so. The ceiling exists so a
+// misconfigured or hostile upstream cannot push an unbounded body through the
+// gateway into a caller's context.
+const (
+	DefaultMaxResponseBytes = 1 << 20
+	MaxResponseBytesLimit   = 8 << 20
+)
+
 type APIConfig struct {
 	MCPPrefix        string            `json:"mcp_prefix"`
 	BaseURL          string            `json:"base_url"`
 	APIKeys          []string          `json:"api_keys"`
 	DefaultHeaders   map[string]string `json:"default_headers"`
 	TimeoutSeconds   int               `json:"timeout_seconds"`
+	MaxResponseBytes int               `json:"max_response_bytes"`
 	AllowInsecureTLS bool              `json:"allow_insecure_tls"`
 	Auth             AuthConfig        `json:"auth"`
 	ExposedEndpoints []EndpointConfig  `json:"exposed_endpoints"`
@@ -81,6 +91,16 @@ func (c *APIConfig) Validate() error {
 	}
 	if c.TimeoutSeconds < 0 {
 		return fmt.Errorf("timeout_seconds must be greater than or equal to 0")
+	}
+
+	if c.MaxResponseBytes < 0 {
+		return fmt.Errorf("max_response_bytes must be greater than or equal to 0")
+	}
+	if c.MaxResponseBytes == 0 {
+		c.MaxResponseBytes = DefaultMaxResponseBytes
+	}
+	if c.MaxResponseBytes > MaxResponseBytesLimit {
+		return fmt.Errorf("max_response_bytes must not exceed %d", MaxResponseBytesLimit)
 	}
 
 	if err := c.Auth.Validate(); err != nil {

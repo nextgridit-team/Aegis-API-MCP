@@ -130,6 +130,26 @@ Default:
 30
 ```
 
+The timeout bounds the whole upstream exchange, including reading the response
+body. When a caller disconnects or cancels, the in-flight upstream request is
+cancelled with it.
+
+### `max_response_bytes`
+
+Optional.
+
+Default:
+
+```json
+1048576
+```
+
+This is the most upstream response body a single tool call returns. A larger body
+is cut at the limit and the result ends with a line stating that it was
+truncated, so a caller always knows it is looking at a partial document. The
+value must be between `0` (use the default) and `8388608` (8 MiB); configs above
+the ceiling are rejected at load time so a repo cannot raise the cap silently.
+
 ### `allow_insecure_tls`
 
 Optional.
@@ -203,3 +223,9 @@ Invalid config files keep their last known good version: the prefix keeps servin
 with its previous keys and tools, and the rejection is recorded. Deleting a file
 removes its prefix. See [scope.md](scope.md) for key isolation, rotation and the
 redirect policy.
+
+## Audit output
+
+Every tool decision writes one minimized JSON line; see [audit.md](audit.md) for
+the field list, the reason codes and what is deliberately excluded (keys, URLs,
+query values, bodies and upstream error text).

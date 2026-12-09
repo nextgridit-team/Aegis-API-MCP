@@ -27,7 +27,7 @@ Quick links:
 
 ## Quick start
 
-The checked-in [docker-compose.yml](docker-compose.yml) is the recommended deployment path. It runs Aegis over SSE on `http://localhost:8443` by default.
+The checked-in [docker-compose.yml](docker-compose.yml) is the recommended deployment path. It runs Aegis over cleartext SSE on `http://127.0.0.1:8443`, published on loopback only. Reaching the gateway from another host requires the TLS override described in [docs/deployment.md](docs/deployment.md).
 
 1. Create or populate this folder next to `docker-compose.yml`:
 
@@ -82,11 +82,18 @@ GitHub Actions publishes `ghcr.io/nextgridit-team/aegis-api-mcp:latest` from tes
 4. Connect your MCP client to:
 
 ```text
-http://localhost:8443/mcp/github/sse
+http://127.0.0.1:8443/mcp/github/sse
 Authorization: Bearer change-me-github-mcp-key
 ```
 
-If you want HTTPS, uncomment the TLS lines in [docker-compose.yml](docker-compose.yml) and set `AEGIS_SSE_BASE_URL` to your real external address.
+LAN access uses [docker-compose.tls.yml](docker-compose.tls.yml), which enables TLS, requires an explicit `AEGIS_SSE_BASE_URL`, and mounts `./certs` read-only:
+
+```bash
+AEGIS_SSE_BASE_URL=https://aegis.internal.example:8443 AEGIS_SSE_BIND=0.0.0.0 \
+  docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+```
+
+The operator procedure, certificate permissions and verification commands are in [docs/deployment.md](docs/deployment.md).
 
 <details>
 <summary>Build from source</summary>
@@ -205,7 +212,7 @@ For a config like:
 the client should connect to:
 
 ```text
-http://localhost:8443/mcp/github/sse
+http://127.0.0.1:8443/mcp/github/sse
 ```
 
 and send:
@@ -219,12 +226,13 @@ Quick reachability check:
 ```bash
 curl -i -N \
   -H "Authorization: Bearer change-me-github-mcp-key" \
-  http://localhost:8443/mcp/github/sse
+  http://127.0.0.1:8443/mcp/github/sse
 ```
 
 ## Docs
 
 - Full config guide: [docs/config.md](docs/config.md)
+- Deployment and exposure: [docs/deployment.md](docs/deployment.md)
 
 ## License
 

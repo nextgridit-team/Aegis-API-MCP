@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -77,6 +79,52 @@ type Response struct {
 	Header     http.Header
 	Body       []byte
 	URL        string
+	Truncated  bool
+}
+
+// ErrorKind is the closed set of failure classes that can reach the audit log.
+type ErrorKind string
+
+const (
+	KindInvalidArguments    ErrorKind = "invalid_arguments"
+	KindUpstreamTimeout     ErrorKind = "upstream_timeout"
+	KindUpstreamUnavailable ErrorKind = "upstream_unavailable"
+	KindUpstreamError       ErrorKind = "upstream_error"
+)
+
+// ArgumentError marks a failure caused by the caller's arguments. The wrapped
+// text may quote values the caller supplied, so it is returned to the caller but
+// never written to the audit log.
+type ArgumentError struct{ Err error }
+
+func (e *ArgumentError) Error() string { return e.Err.Error() }
+func (e *ArgumentError) Unwrap() error { return e.Err }
+
+func argumentErrorf(format string, args ...interface{}) error {
+	return &ArgumentError{Err: fmt.Errorf(format, args...)}
+}
+
+// ClassifyError maps a failure to an audit reason code. It never returns text
+// derived from URLs, query values or upstream error strings.
+func ClassifyError(err error) ErrorKind {
+	if err == nil {
+		return ""
+	}
+	var argErr *ArgumentError
+	if errors.As(err, &argErr) {
+		return KindInvalidArguments
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return KindUpstreamTimeout
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return KindUpstreamTimeout
+		}
+		return KindUpstreamUnavailable
+	}
+	return KindUpstreamError
 }
 
 func Execute(ctx context.Context, req Request) (*Response, error) {
@@ -113,7 +161,7 @@ func Execute(ctx context.Context, req Request) (*Response, error) {
 	for key, value := range extraHeaders {
 		lowerKey := strings.ToLower(strings.TrimSpace(key))
 		if _, blocked := blockedUserHeaders[lowerKey]; blocked {
-			return nil, fmt.Errorf("headers.%s cannot override protected header %q", key, key)
+			return nil, argumentErrorf("headers.%s cannot override protected header %q", key, key)
 		}
 		httpReq.Header.Set(strings.TrimSpace(key), stringifyScalar(value))
 	}
@@ -134,9 +182,23 @@ func Execute(ctx context.Context, req Request) (*Response, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	maxBytes := req.Config.MaxResponseBytes
+	if maxBytes <= 0 {
+		maxBytes = config.DefaultMaxResponseBytes
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("read upstream response body: %w", ctxErr)
+		}
 		return nil, fmt.Errorf("read upstream response body: %w", err)
+	}
+
+	truncated := false
+	if len(body) > maxBytes {
+		body = body[:maxBytes]
+		truncated = true
 	}
 
 	return &Response{
@@ -145,6 +207,7 @@ func Execute(ctx context.Context, req Request) (*Response, error) {
 		Header:     resp.Header.Clone(),
 		Body:       body,
 		URL:        resp.Request.URL.String(),
+		Truncated:  truncated,
 	}, nil
 }
 
@@ -153,7 +216,7 @@ func buildRequestURL(cfg *config.APIConfig, endpoint *config.EndpointConfig, arg
 	for _, pathParam := range endpoint.PathParams {
 		rawValue, ok := arguments[pathParam]
 		if !ok {
-			return "", fmt.Errorf("missing required path parameter %q", pathParam)
+			return "", argumentErrorf("missing required path parameter %q", pathParam)
 		}
 		path = strings.ReplaceAll(path, "{"+pathParam+"}", url.PathEscape(stringifyScalar(rawValue)))
 	}
@@ -191,13 +254,13 @@ func buildRequestBody(arguments map[string]interface{}) (io.Reader, string, erro
 	bodyValue, hasBody := arguments["body"]
 	rawJSONValue, hasRawJSON := arguments["body_raw_json"]
 	if hasBody && hasRawJSON {
-		return nil, "", fmt.Errorf("provide either body or body_raw_json, not both")
+		return nil, "", argumentErrorf("provide either body or body_raw_json, not both")
 	}
 
 	if hasBody {
 		data, err := json.Marshal(bodyValue)
 		if err != nil {
-			return nil, "", fmt.Errorf("marshal body: %w", err)
+			return nil, "", argumentErrorf("marshal body: %w", err)
 		}
 		return bytes.NewReader(data), "application/json", nil
 	}
@@ -205,14 +268,14 @@ func buildRequestBody(arguments map[string]interface{}) (io.Reader, string, erro
 	if hasRawJSON {
 		rawJSON, ok := rawJSONValue.(string)
 		if !ok {
-			return nil, "", fmt.Errorf("body_raw_json must be a string")
+			return nil, "", argumentErrorf("body_raw_json must be a string")
 		}
 		rawJSON = strings.TrimSpace(rawJSON)
 		if rawJSON == "" {
 			return nil, "", nil
 		}
 		if !json.Valid([]byte(rawJSON)) {
-			return nil, "", fmt.Errorf("body_raw_json must contain valid JSON")
+			return nil, "", argumentErrorf("body_raw_json must contain valid JSON")
 		}
 		return strings.NewReader(rawJSON), "application/json", nil
 	}
@@ -248,7 +311,7 @@ func mapArgument(arguments map[string]interface{}, key string) (map[string]inter
 
 	typed, ok := rawValue.(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("%s must be an object", key)
+		return nil, argumentErrorf("%s must be an object", key)
 	}
 
 	return typed, nil

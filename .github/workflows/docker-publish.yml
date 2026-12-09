@@ -32,6 +32,26 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: Assert the default deployment stays on loopback
+        run: |
+          set -euo pipefail
+          defaults="$(docker compose config --format json)"
+          echo "$defaults" | jq -e '.services["aegis-api-mcp"].ports[0] |
+            .host_ip == "127.0.0.1" and .published == "8443" and .target == 8443'
+          echo "$defaults" | jq -e '.services["aegis-api-mcp"] |
+            .read_only == true and .cap_drop == ["ALL"] and
+            ([.volumes[] | select(.target == "/configs") | .read_only] == [true])'
+          if docker compose -f docker-compose.yml -f docker-compose.tls.yml config >/dev/null 2>&1; then
+            echo "the TLS override must refuse to render without an explicit https base URL" >&2
+            exit 1
+          fi
+          AEGIS_SSE_BASE_URL=https://aegis.invalid:8443 \
+            docker compose -f docker-compose.yml -f docker-compose.tls.yml config --format json |
+            jq -e '.services["aegis-api-mcp"] |
+              .environment.AEGIS_SSE_DISABLE_TLS == "false" and
+              .environment.AEGIS_SSE_TLS_CERT_FILE == "/certs/tls.crt" and
+              .environment.AEGIS_SSE_TLS_KEY_FILE == "/certs/tls.key" and
+              ([.volumes[] | select(.target == "/certs") | .read_only] == [true])'
       - name: Build the runtime image
         run: docker build --tag mcp-check .
       - name: Check the packaged MCP protocol over stdio
@@ -47,6 +67,10 @@ jobs:
           messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
           assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
           PYTHON
+      - name: Clean-install smoke on the built image
+        env:
+          AEGIS_SMOKE_IMAGE: mcp-check
+        run: bash scripts/smoke-local.sh
 
   publish:
     needs: verify
