@@ -1,4 +1,17 @@
 ---
+# Default deployment: read-only container, cleartext MCP bound to loopback only.
+#
+# The in-container listener always binds all interfaces so that Docker port
+# publishing works; what is reachable from the network is decided by the host
+# publish address. The default below publishes on 127.0.0.1 and therefore cannot
+# be reached from another host.
+#
+# LAN access requires authenticated TLS. Do not widen AEGIS_SSE_BIND here:
+# use the reviewed override instead:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# See docs/deployment.md for the operator procedure.
 services:
   aegis-api-mcp:
     image: ghcr.io/nextgridit-team/aegis-api-mcp:${AEGIS_IMAGE_TAG:-latest}
@@ -10,26 +23,22 @@ services:
       AEGIS_TRANSPORT: sse
       AEGIS_CONFIGS_DIR: /configs
       AEGIS_SSE_ADDR: ":${AEGIS_SSE_PORT:-8443}"
-      AEGIS_SSE_BASE_URL: ${AEGIS_SSE_BASE_URL:-http://localhost:8443}
+      AEGIS_SSE_BASE_URL: ${AEGIS_SSE_BASE_URL:-http://127.0.0.1:8443}
       AEGIS_SSE_BASE_PATH: /mcp
-      AEGIS_SSE_DISABLE_TLS: "${AEGIS_SSE_DISABLE_TLS:-true}"
-      # Uncomment for HTTPS:
-      # AEGIS_SSE_TLS_CERT_FILE: /certs/tls.crt
-      # AEGIS_SSE_TLS_KEY_FILE: /certs/tls.key
+      # Cleartext is only acceptable because the default publish address is
+      # loopback. A non-loopback AEGIS_SSE_BIND without TLS is a deployment
+      # error; the TLS override is the supported way to reach the gateway from
+      # another host.
+      AEGIS_SSE_DISABLE_TLS: "true"
 
     ports:
-      - "${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}"
+      - "${AEGIS_SSE_BIND:-127.0.0.1}:${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}"
 
     volumes:
       - type: bind
         source: ./configs
         target: /configs
-
-      # Uncomment for HTTPS:
-      # - type: bind
-      #   source: ./certs
-      #   target: /certs
-      #   read_only: true
+        read_only: true
 
     cap_drop:
       - ALL
