@@ -64,4 +64,5 @@ release that documents the same limits.
 | `latest` | builds of `main` | Moves forward with `main`; not reproducible. |
 | release tag (for example `1.1`) | a tag push matching the workflow | The qualified release. Its release notes record the tested commit and image digests. |
 
-See [deployment.md](deployment.md) for install, upgrade and rollback.
+See [releases.md](releases.md) for the release record format and the tag check,
+and [deployment.md](deployment.md) for install, upgrade and rollback.

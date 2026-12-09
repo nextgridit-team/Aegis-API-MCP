@@ -19,6 +19,7 @@ import (
 
 	"aegis-api-mcp/internal/api"
 	"aegis-api-mcp/internal/audit"
+	"aegis-api-mcp/internal/buildinfo"
 	"aegis-api-mcp/internal/config"
 )
 
@@ -46,7 +47,7 @@ type AegisServer struct {
 
 func NewAegisServer(configsDir string, logger *audit.Logger) (*AegisServer, error) {
 	hooks := &mcpserver.Hooks{}
-	mcpSrv := mcpserver.NewMCPServer("Aegis-API-MCP", "1.0.0", mcpserver.WithHooks(hooks))
+	mcpSrv := mcpserver.NewMCPServer(buildinfo.Name, buildinfo.Version, mcpserver.WithHooks(hooks))
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
