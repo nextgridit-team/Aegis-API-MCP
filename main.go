@@ -62,9 +62,9 @@ func main() {
 
 func startServer(srv *aegismcp.AegisServer, transport string) error {
 	switch transport {
-	case "stdio":
+	case aegismcp.TransportStdio:
 		return srv.StartStdio()
-	case "sse":
+	case aegismcp.TransportSSE:
 		disableTLS, err := envBool("AEGIS_SSE_DISABLE_TLS")
 		if err != nil {
 			return err
@@ -78,7 +78,8 @@ func startServer(srv *aegismcp.AegisServer, transport string) error {
 			DisableTLS:  disableTLS,
 		})
 	default:
-		return fmt.Errorf("unsupported AEGIS_TRANSPORT %q", transport)
+		return fmt.Errorf("unsupported AEGIS_TRANSPORT %q (supported: %s)",
+			transport, strings.Join(aegismcp.SupportedTransports(), ", "))
 	}
 }
 
