@@ -139,6 +139,12 @@ passing pull request means the shipped image satisfied these checks.
 - Keep `./configs` owned by the operator, mode `600` for files that contain
   upstream credentials. The container only needs read access.
 
+## Backup
+
+`./configs`, `./certs` and the deployment environment are the whole durable
+state; the gateway keeps nothing else. The procedure, the archive permissions,
+the restore ordering and the drill are in [backup.md](backup.md).
+
 ## Upgrade
 
 An upgrade pins a newer image and restarts the service:
