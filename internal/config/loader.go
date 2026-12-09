@@ -247,17 +247,53 @@ func LoadAPIConfig(path string) (*APIConfig, error) {
 }
 
 func ScanConfigDir(dir string) ([]*APIConfig, error) {
-	entries, err := os.ReadDir(dir)
+	entries, rejected, err := ScanConfigDirEntries(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("configs directory %q does not exist", dir)
-		}
-		return nil, fmt.Errorf("reading directory %s: %w", dir, err)
+		return nil, err
+	}
+	for _, rej := range rejected {
+		fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: skipping %s: %v\n", rej.File, rej.Err)
 	}
 
-	var cfgs []*APIConfig
-	seenPrefixes := make(map[string]string)
+	cfgs := make([]*APIConfig, 0, len(entries))
 	for _, entry := range entries {
+		cfgs = append(cfgs, entry.Config)
+	}
+	return cfgs, nil
+}
+
+// LoadedConfig pairs a config file with the config it produced.
+type LoadedConfig struct {
+	File   string
+	Config *APIConfig
+}
+
+// RejectedConfig reports a config file that could not be used. The server keeps
+// serving the last known good version of a rejected file instead of dropping the
+// prefix, and reports the rejection so an operator can fix the file.
+type RejectedConfig struct {
+	File string
+	Err  error
+}
+
+// ScanConfigDirEntries loads every *.json file in dir, separating the configs
+// that validated from the files that did not. A duplicate mcp_prefix across two
+// valid files is still a fatal configuration error.
+func ScanConfigDirEntries(dir string) ([]LoadedConfig, []RejectedConfig, error) {
+	dirEntries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, fmt.Errorf("configs directory %q does not exist", dir)
+		}
+		return nil, nil, fmt.Errorf("reading directory %s: %w", dir, err)
+	}
+
+	var (
+		loaded   []LoadedConfig
+		rejected []RejectedConfig
+	)
+	seenPrefixes := make(map[string]string)
+	for _, entry := range dirEntries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
@@ -265,18 +301,18 @@ func ScanConfigDir(dir string) ([]*APIConfig, error) {
 		path := filepath.Join(dir, entry.Name())
 		cfg, err := LoadAPIConfig(path)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: skipping %s: %v\n", entry.Name(), err)
+			rejected = append(rejected, RejectedConfig{File: entry.Name(), Err: err})
 			continue
 		}
 		if previous, exists := seenPrefixes[cfg.MCPPrefix]; exists {
-			return nil, fmt.Errorf("duplicate mcp_prefix %q in %s and %s", cfg.MCPPrefix, previous, path)
+			return nil, nil, fmt.Errorf("duplicate mcp_prefix %q in %s and %s", cfg.MCPPrefix, previous, path)
 		}
 
 		seenPrefixes[cfg.MCPPrefix] = path
-		cfgs = append(cfgs, cfg)
+		loaded = append(loaded, LoadedConfig{File: entry.Name(), Config: cfg})
 	}
 
-	return cfgs, nil
+	return loaded, rejected, nil
 }
 
 func normalizeStringList(values []string) []string {

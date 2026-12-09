@@ -32,6 +32,7 @@ type AegisServer struct {
 
 	mu             sync.RWMutex
 	configs        map[string]*config.APIConfig
+	lastGood       map[string]*config.APIConfig
 	apiKeyPrefixes map[string]string
 	pathAliases    map[string]string
 	toolPrefixes   map[string]string
@@ -63,6 +64,7 @@ func NewAegisServer(configsDir string, logger *audit.Logger) (*AegisServer, erro
 		configsDir:     configsDir,
 		startedAt:      time.Now(),
 		configs:        make(map[string]*config.APIConfig),
+		lastGood:       make(map[string]*config.APIConfig),
 		apiKeyPrefixes: make(map[string]string),
 		pathAliases:    make(map[string]string),
 		toolPrefixes:   make(map[string]string),
@@ -137,9 +139,45 @@ func (a *AegisServer) Stop() {
 }
 
 func (a *AegisServer) syncConfigs() error {
-	cfgs, err := config.ScanConfigDir(a.configsDir)
+	entries, rejected, err := config.ScanConfigDirEntries(a.configsDir)
 	if err != nil {
 		return err
+	}
+
+	// A rejected file keeps its last known good config, keyed by file name so a
+	// botched edit cannot silently remove a prefix. A deleted file is simply
+	// absent from the next map and its prefix goes away.
+	lastGood := make(map[string]*config.APIConfig, len(entries)+len(rejected))
+	cfgs := make([]*config.APIConfig, 0, len(entries)+len(rejected))
+	seenPrefixes := make(map[string]string, len(entries)+len(rejected))
+
+	add := func(file string, cfg *config.APIConfig) error {
+		if previous, exists := seenPrefixes[cfg.MCPPrefix]; exists {
+			return fmt.Errorf("duplicate mcp_prefix %q from %s and %s", cfg.MCPPrefix, previous, file)
+		}
+		seenPrefixes[cfg.MCPPrefix] = file
+		cfgs = append(cfgs, cfg)
+		return nil
+	}
+
+	for _, entry := range entries {
+		if err := add(entry.File, entry.Config); err != nil {
+			return err
+		}
+		lastGood[entry.File] = entry.Config
+	}
+
+	for _, rej := range rejected {
+		previous, ok := a.lastGood[rej.File]
+		if !ok {
+			a.logger.System("config_rejected", audit.DecisionFailed, audit.ReasonConfigRejected)
+			continue
+		}
+		if err := add(rej.File, previous); err != nil {
+			return err
+		}
+		lastGood[rej.File] = previous
+		a.logger.System("config_rejected", audit.DecisionFailed, audit.ReasonConfigRejected)
 	}
 
 	apiKeyPrefixes, pathAliases, toolPrefixes, err := buildAccessState(cfgs)
@@ -160,6 +198,7 @@ func (a *AegisServer) syncConfigs() error {
 	a.apiKeyPrefixes = apiKeyPrefixes
 	a.pathAliases = pathAliases
 	a.toolPrefixes = toolPrefixes
+	a.lastGood = lastGood
 	a.sseServers = make(map[string]http.Handler)
 	a.mu.Unlock()
 

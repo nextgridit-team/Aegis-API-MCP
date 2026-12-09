@@ -24,6 +24,49 @@ var blockedUserHeaders = map[string]struct{}{
 	"transfer-encoding": {},
 }
 
+// maxUpstreamRedirects bounds a redirect chain. A redirect is only followed when
+// it stays on the configured upstream origin: the configured upstream is the
+// approved target, so a response that points anywhere else is refused rather
+// than silently followed with the configured credentials.
+const maxUpstreamRedirects = 3
+
+// upstreamOrigin returns scheme://host for a URL, or "" when it cannot be parsed.
+func upstreamOrigin(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+}
+
+// newHTTPClient builds the single client used for upstream calls. Redirects are
+// constrained to the configured origin and the chain is bounded.
+func newHTTPClient(cfg *config.APIConfig) *http.Client {
+	approvedOrigin := upstreamOrigin(cfg.BaseURL)
+
+	return &http.Client{
+		Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: cfg.AllowInsecureTLS,
+			},
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxUpstreamRedirects {
+				return fmt.Errorf("upstream redirect chain exceeds %d hops", maxUpstreamRedirects)
+			}
+			if origin := upstreamOrigin(req.URL.String()); origin != approvedOrigin {
+				return fmt.Errorf(
+					"upstream redirect to %q refused: only the configured upstream %q may be contacted",
+					origin,
+					approvedOrigin,
+				)
+			}
+			return nil
+		},
+	}
+}
+
 type Request struct {
 	Config    *config.APIConfig
 	Endpoint  *config.EndpointConfig
@@ -131,14 +174,7 @@ func Execute(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 
-	client := &http.Client{
-		Timeout: time.Duration(req.Config.TimeoutSeconds) * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: req.Config.AllowInsecureTLS,
-			},
-		},
-	}
+	client := newHTTPClient(req.Config)
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
