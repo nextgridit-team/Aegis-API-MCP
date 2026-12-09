@@ -199,4 +199,7 @@ Aegis watches `configs/` and hot-reloads changes:
 - editing a config file updates its tools and auth
 - deleting a config file removes that MCP prefix
 
-Invalid config files are skipped with a warning so a single bad file does not take down the service.
+Invalid config files keep their last known good version: the prefix keeps serving
+with its previous keys and tools, and the rejection is recorded. Deleting a file
+removes its prefix. See [scope.md](scope.md) for key isolation, rotation and the
+redirect policy.
