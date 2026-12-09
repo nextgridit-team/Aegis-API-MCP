@@ -139,6 +139,22 @@ passing pull request means the shipped image satisfied these checks.
 - Keep `./configs` owned by the operator, mode `600` for files that contain
   upstream credentials. The container only needs read access.
 
+## Upgrade
+
+An upgrade pins a newer image and restarts the service:
+
+```bash
+AEGIS_IMAGE_TAG=sha-<new commit> docker compose pull
+AEGIS_IMAGE_TAG=sha-<new commit> docker compose up -d
+docker compose exec aegis-api-mcp --version
+```
+
+The last command prints `Aegis-API-MCP sha-<new commit>`; if it prints a
+different commit, the host is not running the image that was requested. Then
+re-run the render check above, confirm the published address, and make one
+permitted read-only tool call. A release is only qualified once the upgrade has
+been performed and recorded; see [releases.md](releases.md).
+
 ## Rollback
 
 Both deployments pin an image with `AEGIS_IMAGE_TAG`:

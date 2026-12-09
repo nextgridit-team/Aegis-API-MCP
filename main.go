@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -10,18 +11,27 @@ import (
 	"syscall"
 
 	"aegis-api-mcp/internal/audit"
+	"aegis-api-mcp/internal/buildinfo"
 	aegismcp "aegis-api-mcp/internal/mcp"
 )
 
 const banner = `
 =============================================
-           Aegis-API-MCP v1.0.0
+           %s %s
     Secure MCP Gateway for HTTP APIs
 =============================================
 `
 
 func main() {
-	fmt.Fprint(os.Stderr, banner)
+	printVersion := flag.Bool("version", false, "print the release identity and exit")
+	flag.Parse()
+
+	if *printVersion {
+		fmt.Println(buildinfo.Summary())
+		return
+	}
+
+	fmt.Fprintf(os.Stderr, banner, buildinfo.Name, buildinfo.Version)
 
 	logger := audit.New()
 	configsDir := resolveDir("AEGIS_CONFIGS_DIR", "configs", "/configs")
