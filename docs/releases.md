@@ -25,8 +25,8 @@ tag's commit.
 1. Merge the qualified change to `main`. The container workflow publishes
    `sha-<commit>` and asserts the packaged protocol and the clean-install smoke.
 2. Write `docs/releases/<tag>.md` from the template below, using the digest of
-   `sha-<commit>` (the tag build produces the same manifest list for the same
-   commit) and merge it.
+   `sha-<commit>` and merge it. That is the digest the release will serve: the
+   tag push promotes that image, it does not rebuild it.
 3. Create the tag on the commit that was tested, and push it:
 
    ```bash
@@ -34,8 +34,10 @@ tag's commit.
    git push origin 1.1
    ```
 
-4. The tag push runs the `release-verify` job, which re-checks the published
-   manifests, the platform list and the image identity
+4. The tag push runs the `publish` job, which copies the manifest list from
+   `sha-<commit>` to `<tag>` and asserts that `sha-<commit>` was not rebuilt,
+   and then the `release-verify` job, which re-checks the published manifests,
+   the platform list and the image identity
    (`scripts/verify-release.sh artifacts <tag>`).
 5. Run the full check, which also compares the record with the registry and runs
    the clean-install smoke:

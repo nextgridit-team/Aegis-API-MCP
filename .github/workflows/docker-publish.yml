@@ -110,15 +110,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
+        if: github.ref_type != 'tag'
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
             type=sha,format=long,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=ref,event=tag
       - name: Publish to GHCR
         id: publish
+        if: github.ref_type != 'tag'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -129,6 +130,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Verify the registry serves this commit
+        if: github.ref_type != 'tag'
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
@@ -137,6 +139,28 @@ jobs:
           actual="$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)"
           test "$actual" = "$DIGEST"
           echo "Verified \`$IMAGE@$DIGEST\` for \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+      # A release must serve the bytes that were tested. A tag push therefore
+      # promotes the image the main push already published for this commit
+      # instead of rebuilding: `docker/build-push-action` is not reproducible, so
+      # a rebuild would replace `sha-<commit>` with a different, untested digest
+      # and invalidate the digest a release record names.
+      - name: Promote the tested commit image to the tag
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          tested="$IMAGE:sha-$GITHUB_SHA"
+          if ! docker buildx imagetools inspect "$tested" >/dev/null 2>&1; then
+            echo "no published image for $tested; a release must be built and published by a main push first" >&2
+            exit 1
+          fi
+          before="$(docker buildx imagetools inspect "$tested" --format '{{json .Manifest}}' | jq -r .digest)"
+          test -n "$before"
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_REF_NAME" "$tested"
+          after="$(docker buildx imagetools inspect "$tested" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$after" = "$before"
+          promoted="$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$promoted" = "$before"
+          echo "Promoted \`$tested\` (\`$before\`) to \`$IMAGE:$GITHUB_REF_NAME\`" >> "$GITHUB_STEP_SUMMARY"
 
   release-verify:
     needs: publish
