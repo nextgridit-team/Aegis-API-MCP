@@ -106,6 +106,20 @@ registry metadata plus the local image:
 | `docs/releases/<tag>.md` names tag, commit, digest and is qualified | no | yes |
 | clean-install smoke on the tag image | no | yes, unless `AEGIS_RELEASE_SMOKE=skip` |
 
+## Upgrade and rollback drill
+
+The `Upgrade` and `Rollback` sections of a record are evidence, not a plan.
+`scripts/upgrade-rollback-drill.sh <previous-image> <candidate-image>` produces
+them on one host, with both images pinned by digest: it starts the shipped
+Compose deployment on the previous image, asserts one permitted read-only call
+against a local synthetic upstream, re-runs `docker compose up -d` with the
+candidate image, and then rolls back. Each step asserts the reported image
+identity, that the mounted `./configs` is byte-identical, that the configured key
+is accepted and an unconfigured key is rejected. It makes no external request.
+
+Quote its host, both digests and its result in the record. An upgrade or
+rollback that has not been run on a host cannot be recorded as qualified.
+
 ## Tags that predate this process
 
 `1.0` points at the initial gateway commit, before the container workflow, the
