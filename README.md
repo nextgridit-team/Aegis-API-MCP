@@ -3,7 +3,8 @@
 ![Go 1.23](https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go)
 ![MCP compatible](https://img.shields.io/badge/MCP-Compatible-blue?style=flat-square)
 ![Docker supported](https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker)
-![MIT license](https://img.shields.io/github/license/sparksbenjamin/Aegis-API-MCP?style=flat-square)
+![MIT license](https://img.shields.io/github/license/nextgridit-team/Aegis-API-MCP?style=flat-square)
+![Docker publish workflow status](https://img.shields.io/github/actions/workflow/status/nextgridit-team/Aegis-API-MCP/docker-publish.yml?style=flat-square)
 
 A thin MCP-native HTTP API bridge for AI agents.
 
@@ -26,6 +27,11 @@ Quick links:
 - [Docs](#docs)
 
 ## Quick start
+<!-- Demo GIF slot (cut from the product walkthrough before publication).
+     Insert here as: ![Aegis API-MCP: an MCP client calling a declared endpoint, with the audit line](docs/media/demo.gif)
+     Rules: 15–20 s silent loop, 1200 px wide, <= 5 MB, poster frame = first frame,
+     no customer names, no real hostnames or IPs from outside the demo fixture.
+     Do not add the image until docs/media/demo.gif exists in the repository. -->
 
 The checked-in [docker-compose.yml](docker-compose.yml) is the recommended deployment path. It runs Aegis over cleartext SSE on `http://127.0.0.1:8443`, published on loopback only. Reaching the gateway from another host requires the TLS override described in [docs/deployment.md](docs/deployment.md).
 
@@ -236,6 +242,10 @@ curl -i -N \
 - Compatibility matrix (transports, protocol revision, platforms): [docs/compatibility.md](docs/compatibility.md)
 - Releases, records and the tag check: [docs/releases.md](docs/releases.md)
 - Backup and restore: [docs/backup.md](docs/backup.md)
+
+## NextGridIT
+
+Aegis API-MCP is part of the [NextGridIT](https://www.nextgridit.com) Aegis lineup, alongside SSH and HTTP access for AI agents, DNS policy and blocklist feeds — see [github.com/nextgridit-team](https://github.com/nextgridit-team) for all of them. Product page: [Aegis API-MCP](https://www.nextgridit.com/products/aegis-api-mcp/). For deployment questions, [contact NextGridIT](https://www.nextgridit.com/contact/).
 
 ## License
 
