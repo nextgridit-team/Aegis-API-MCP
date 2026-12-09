@@ -67,6 +67,17 @@ jobs:
           messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
           assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
           PYTHON
+      - name: Reject a transport the compatibility matrix does not list
+        run: |
+          set -euo pipefail
+          if output="$(docker run --rm --network none -e AEGIS_TRANSPORT=streamable-http mcp-check 2>&1)"; then
+            echo "the image accepted a transport documented as not supported" >&2
+            exit 1
+          fi
+          case "$output" in
+            *"unsupported AEGIS_TRANSPORT"*) ;;
+            *) echo "unexpected failure output: $output" >&2; exit 1 ;;
+          esac
       - name: Clean-install smoke on the built image
         env:
           AEGIS_SMOKE_IMAGE: mcp-check

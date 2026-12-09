@@ -214,7 +214,7 @@ func (a *AegisServer) handlerForRequestPath(path string) (string, http.Handler, 
 	if len(parts) != 2 {
 		return "", nil, false
 	}
-	if parts[1] != "sse" && parts[1] != "message" {
+	if parts[1] != SSEEndpointSuffix && parts[1] != MessageEndpointSuffix {
 		return "", nil, false
 	}
 

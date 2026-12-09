@@ -233,6 +233,7 @@ curl -i -N \
 
 - Full config guide: [docs/config.md](docs/config.md)
 - Deployment and exposure: [docs/deployment.md](docs/deployment.md)
+- Compatibility matrix (transports, protocol revision, platforms): [docs/compatibility.md](docs/compatibility.md)
 
 ## License
 
