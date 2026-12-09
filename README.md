@@ -235,6 +235,7 @@ curl -i -N \
 - Deployment and exposure: [docs/deployment.md](docs/deployment.md)
 - Compatibility matrix (transports, protocol revision, platforms): [docs/compatibility.md](docs/compatibility.md)
 - Releases, records and the tag check: [docs/releases.md](docs/releases.md)
+- Backup and restore: [docs/backup.md](docs/backup.md)
 
 ## License
 
