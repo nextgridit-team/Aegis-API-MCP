@@ -1,0 +1,35 @@
+---
+# LAN override: authenticated TLS on an explicitly chosen bind address.
+#
+#   AEGIS_SSE_BASE_URL=https://aegis.internal.example:8443 \
+#   AEGIS_SSE_BIND=0.0.0.0 \
+#     docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# Requirements:
+#   - ./certs/tls.crt and ./certs/tls.key present, readable by uid 65532
+#   - AEGIS_SSE_BASE_URL is the https URL clients actually use; the gateway
+#     refuses to start on a scheme mismatch
+#   - ./configs must contain at least one api_keys entry, otherwise the gateway
+#     refuses to start the SSE transport
+#
+# Only ssh/tls-fronted access belongs on this listener. See docs/deployment.md.
+services:
+  aegis-api-mcp:
+    environment:
+      AEGIS_SSE_BASE_URL: ${AEGIS_SSE_BASE_URL:?set AEGIS_SSE_BASE_URL to the https URL clients use}
+      AEGIS_SSE_DISABLE_TLS: "false"
+      AEGIS_SSE_TLS_CERT_FILE: /certs/tls.crt
+      AEGIS_SSE_TLS_KEY_FILE: /certs/tls.key
+
+    ports:
+      - "${AEGIS_SSE_BIND:-0.0.0.0}:${AEGIS_SSE_PORT:-8443}:${AEGIS_SSE_PORT:-8443}"
+
+    volumes:
+      - type: bind
+        source: ./configs
+        target: /configs
+        read_only: true
+      - type: bind
+        source: ./certs
+        target: /certs
+        read_only: true

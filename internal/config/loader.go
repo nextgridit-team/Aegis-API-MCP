@@ -25,12 +25,22 @@ const (
 	AuthTypeQuery  AuthType = "Query"
 )
 
+// Response size limits. A tool call returns at most MaxResponseBytes of upstream
+// body; anything beyond it is cut and the result says so. The ceiling exists so a
+// misconfigured or hostile upstream cannot push an unbounded body through the
+// gateway into a caller's context.
+const (
+	DefaultMaxResponseBytes = 1 << 20
+	MaxResponseBytesLimit   = 8 << 20
+)
+
 type APIConfig struct {
 	MCPPrefix        string            `json:"mcp_prefix"`
 	BaseURL          string            `json:"base_url"`
 	APIKeys          []string          `json:"api_keys"`
 	DefaultHeaders   map[string]string `json:"default_headers"`
 	TimeoutSeconds   int               `json:"timeout_seconds"`
+	MaxResponseBytes int               `json:"max_response_bytes"`
 	AllowInsecureTLS bool              `json:"allow_insecure_tls"`
 	Auth             AuthConfig        `json:"auth"`
 	ExposedEndpoints []EndpointConfig  `json:"exposed_endpoints"`
@@ -81,6 +91,16 @@ func (c *APIConfig) Validate() error {
 	}
 	if c.TimeoutSeconds < 0 {
 		return fmt.Errorf("timeout_seconds must be greater than or equal to 0")
+	}
+
+	if c.MaxResponseBytes < 0 {
+		return fmt.Errorf("max_response_bytes must be greater than or equal to 0")
+	}
+	if c.MaxResponseBytes == 0 {
+		c.MaxResponseBytes = DefaultMaxResponseBytes
+	}
+	if c.MaxResponseBytes > MaxResponseBytesLimit {
+		return fmt.Errorf("max_response_bytes must not exceed %d", MaxResponseBytesLimit)
 	}
 
 	if err := c.Auth.Validate(); err != nil {
@@ -227,17 +247,53 @@ func LoadAPIConfig(path string) (*APIConfig, error) {
 }
 
 func ScanConfigDir(dir string) ([]*APIConfig, error) {
-	entries, err := os.ReadDir(dir)
+	entries, rejected, err := ScanConfigDirEntries(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("configs directory %q does not exist", dir)
-		}
-		return nil, fmt.Errorf("reading directory %s: %w", dir, err)
+		return nil, err
+	}
+	for _, rej := range rejected {
+		fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: skipping %s: %v\n", rej.File, rej.Err)
 	}
 
-	var cfgs []*APIConfig
-	seenPrefixes := make(map[string]string)
+	cfgs := make([]*APIConfig, 0, len(entries))
 	for _, entry := range entries {
+		cfgs = append(cfgs, entry.Config)
+	}
+	return cfgs, nil
+}
+
+// LoadedConfig pairs a config file with the config it produced.
+type LoadedConfig struct {
+	File   string
+	Config *APIConfig
+}
+
+// RejectedConfig reports a config file that could not be used. The server keeps
+// serving the last known good version of a rejected file instead of dropping the
+// prefix, and reports the rejection so an operator can fix the file.
+type RejectedConfig struct {
+	File string
+	Err  error
+}
+
+// ScanConfigDirEntries loads every *.json file in dir, separating the configs
+// that validated from the files that did not. A duplicate mcp_prefix across two
+// valid files is still a fatal configuration error.
+func ScanConfigDirEntries(dir string) ([]LoadedConfig, []RejectedConfig, error) {
+	dirEntries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, fmt.Errorf("configs directory %q does not exist", dir)
+		}
+		return nil, nil, fmt.Errorf("reading directory %s: %w", dir, err)
+	}
+
+	var (
+		loaded   []LoadedConfig
+		rejected []RejectedConfig
+	)
+	seenPrefixes := make(map[string]string)
+	for _, entry := range dirEntries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
@@ -245,18 +301,18 @@ func ScanConfigDir(dir string) ([]*APIConfig, error) {
 		path := filepath.Join(dir, entry.Name())
 		cfg, err := LoadAPIConfig(path)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[AEGIS] WARNING: skipping %s: %v\n", entry.Name(), err)
+			rejected = append(rejected, RejectedConfig{File: entry.Name(), Err: err})
 			continue
 		}
 		if previous, exists := seenPrefixes[cfg.MCPPrefix]; exists {
-			return nil, fmt.Errorf("duplicate mcp_prefix %q in %s and %s", cfg.MCPPrefix, previous, path)
+			return nil, nil, fmt.Errorf("duplicate mcp_prefix %q in %s and %s", cfg.MCPPrefix, previous, path)
 		}
 
 		seenPrefixes[cfg.MCPPrefix] = path
-		cfgs = append(cfgs, cfg)
+		loaded = append(loaded, LoadedConfig{File: entry.Name(), Config: cfg})
 	}
 
-	return cfgs, nil
+	return loaded, rejected, nil
 }
 
 func normalizeStringList(values []string) []string {

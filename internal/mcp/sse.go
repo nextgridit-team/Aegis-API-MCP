@@ -130,6 +130,13 @@ func (a *AegisServer) wrapSSEAuth() http.Handler {
 			return
 		}
 
+		// A client-supplied correlation id is threaded into the audit entries for
+		// this session; anything malformed is dropped and a fresh id is generated
+		// per call instead.
+		if id := sanitizeCorrelationID(r.Header.Get(correlationHeader)); id != "" {
+			r = r.WithContext(withCorrelationID(r.Context(), id))
+		}
+
 		ctx, err := a.authenticatedContextForRequest(r, prefix)
 		if err != nil {
 			setBearerChallenge(w, err)
@@ -207,7 +214,7 @@ func (a *AegisServer) handlerForRequestPath(path string) (string, http.Handler, 
 	if len(parts) != 2 {
 		return "", nil, false
 	}
-	if parts[1] != "sse" && parts[1] != "message" {
+	if parts[1] != SSEEndpointSuffix && parts[1] != MessageEndpointSuffix {
 		return "", nil, false
 	}
 

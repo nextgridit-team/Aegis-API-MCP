@@ -1,0 +1,194 @@
+name: Container images
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*', '[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ./go.mod
+          cache-dependency-path: ./go.sum
+      - name: Vet and test the Go module
+        working-directory: .
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Assert the default deployment stays on loopback
+        run: |
+          set -euo pipefail
+          defaults="$(docker compose config --format json)"
+          echo "$defaults" | jq -e '.services["aegis-api-mcp"].ports[0] |
+            .host_ip == "127.0.0.1" and .published == "8443" and .target == 8443'
+          echo "$defaults" | jq -e '.services["aegis-api-mcp"] |
+            .read_only == true and .cap_drop == ["ALL"] and
+            ([.volumes[] | select(.target == "/configs") | .read_only] == [true])'
+          if docker compose -f docker-compose.yml -f docker-compose.tls.yml config >/dev/null 2>&1; then
+            echo "the TLS override must refuse to render without an explicit https base URL" >&2
+            exit 1
+          fi
+          AEGIS_SSE_BASE_URL=https://aegis.invalid:8443 \
+            docker compose -f docker-compose.yml -f docker-compose.tls.yml config --format json |
+            jq -e '.services["aegis-api-mcp"] |
+              .environment.AEGIS_SSE_DISABLE_TLS == "false" and
+              .environment.AEGIS_SSE_TLS_CERT_FILE == "/certs/tls.crt" and
+              .environment.AEGIS_SSE_TLS_KEY_FILE == "/certs/tls.key" and
+              ([.volumes[] | select(.target == "/certs") | .read_only] == [true])'
+      - name: Build the runtime image
+        run: docker build --build-arg VERSION=sha-${{ github.sha }} --tag mcp-check .
+      - name: Assert the image reports the commit it was built from
+        run: |
+          set -euo pipefail
+          reported="$(docker run --rm mcp-check --version | tail -1)"
+          test "$reported" = "Aegis-API-MCP sha-${{ github.sha }}"
+          echo "Image identity: $reported" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the packaged MCP protocol over stdio
+        run: |
+          python3 - <<'PYTHON'
+          import json, subprocess
+          request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                "clientInfo": {"name": "ci", "version": "1"}}}
+          reply = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "mcp-check"],
+                                 input=json.dumps(request) + "\n", text=True, capture_output=True,
+                                 check=True, timeout=30)
+          messages = [json.loads(line) for line in reply.stdout.splitlines() if line.strip()]
+          assert any(m.get("id") == 1 and m.get("result", {}).get("serverInfo") for m in messages), messages
+          PYTHON
+      - name: Reject a transport the compatibility matrix does not list
+        run: |
+          set -euo pipefail
+          if output="$(docker run --rm --network none -e AEGIS_TRANSPORT=streamable-http mcp-check 2>&1)"; then
+            echo "the image accepted a transport documented as not supported" >&2
+            exit 1
+          fi
+          case "$output" in
+            *"unsupported AEGIS_TRANSPORT"*) ;;
+            *) echo "unexpected failure output: $output" >&2; exit 1 ;;
+          esac
+      - name: Clean-install smoke on the built image
+        env:
+          AEGIS_SMOKE_IMAGE: mcp-check
+        run: bash scripts/smoke-local.sh
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/nextgridit-team/aegis-api-mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        if: github.ref_type != 'tag'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+      - name: Publish to GHCR
+        id: publish
+        if: github.ref_type != 'tag'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=sha-${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Verify the registry serves this commit
+        if: github.ref_type != 'tag'
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$IMAGE@$DIGEST"
+          actual="$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$actual" = "$DIGEST"
+          echo "Verified \`$IMAGE@$DIGEST\` for \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+      # A release must serve the bytes that were tested. A tag push therefore
+      # promotes the image the main push already published for this commit
+      # instead of rebuilding: `docker/build-push-action` is not reproducible, so
+      # a rebuild would replace `sha-<commit>` with a different, untested digest
+      # and invalidate the digest a release record names.
+      - name: Promote the tested commit image to the tag
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          tested="$IMAGE:sha-$GITHUB_SHA"
+          if ! docker buildx imagetools inspect "$tested" >/dev/null 2>&1; then
+            echo "no published image for $tested; a release must be built and published by a main push first" >&2
+            exit 1
+          fi
+          before="$(docker buildx imagetools inspect "$tested" --format '{{json .Manifest}}' | jq -r .digest)"
+          test -n "$before"
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_REF_NAME" "$tested"
+          after="$(docker buildx imagetools inspect "$tested" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$after" = "$before"
+          promoted="$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --format '{{json .Manifest}}' | jq -r .digest)"
+          test "$promoted" = "$before"
+          echo "Promoted \`$tested\` (\`$before\`) to \`$IMAGE:$GITHUB_REF_NAME\`" >> "$GITHUB_STEP_SUMMARY"
+
+  release-verify:
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/nextgridit-team/aegis-api-mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the published release artifacts
+        env:
+          AEGIS_IMAGE: ${{ env.IMAGE }}
+        run: |
+          git fetch --tags --force origin
+          AEGIS_IMAGE="$IMAGE" bash scripts/verify-release.sh artifacts "$GITHUB_REF_NAME"
+      - name: Record the tag result
+        run: |
+          echo "Tag \`$GITHUB_REF_NAME\` artifacts verified for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "The release record check is \`scripts/verify-release.sh record $GITHUB_REF_NAME\`." >> "$GITHUB_STEP_SUMMARY"
